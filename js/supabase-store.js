@@ -78,6 +78,28 @@ KGC.createSupabaseStore = function createSupabaseStore(cfg) {
       await client.auth.signOut();
     },
 
+    /* Cambiar la propia contraseña: primero se confirma la actual, después se guarda la nueva
+     * y se cierran las sesiones abiertas en otros dispositivos. Los datos no se tocan
+     * (están atados al usuario, no a la contraseña). */
+    async changePassword(current, next) {
+      const { data } = await client.auth.getSession();
+      const email = data && data.session && data.session.user.email;
+      if (!email) throw new Error('NO_SESSION');
+      const check = await client.auth.signInWithPassword({ email, password: current });
+      if (check.error) {
+        throw new Error(/invalid/i.test(check.error.message) ? 'CURRENT' : 'NETWORK');
+      }
+      const { error } = await client.auth.updateUser({ password: next });
+      if (error) {
+        const code = error.code || '';
+        if (code === 'same_password' || /different from the old/i.test(error.message)) throw new Error('SAME');
+        if (code === 'weak_password' || /at least|weak/i.test(error.message)) throw new Error('WEAK');
+        if (/reauthenticat/i.test(code + error.message)) throw new Error('REAUTH');
+        throw new Error('NETWORK');
+      }
+      try { await client.auth.signOut({ scope: 'others' }); } catch (e) { /* no es grave */ }
+    },
+
     /* Quién está conectada: TL, administración o nadie. */
     async getAccount() {
       const { data } = await client.auth.getSession();

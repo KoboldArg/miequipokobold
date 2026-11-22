@@ -83,6 +83,7 @@
     bag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8zM9 8V6a3 3 0 0 1 6 0v2"/></svg>',
     demo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/><path d="m10 8.5 4 2-4 2z"/></svg>',
     flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
     userPlus: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/></svg>',
     back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
   };
@@ -620,8 +621,72 @@
         </div>
         <div class="account-actions">
           <button type="button" class="btn btn-outline btn-block" data-act="edit-tl">${ICONS.edit} Editar mi nombre</button>
+          ${isShared() ? `<button type="button" class="btn btn-outline btn-block" data-act="change-pass">${ICONS.lock} Cambiar mi contraseña</button>` : ''}
           <button type="button" class="btn btn-ghost btn-block" data-act="logout">Salir</button>
         </div>`,
+    });
+  }
+
+  /* Cambiar la propia contraseña (solo con base compartida). No borra ni mueve ningún dato. */
+  function passwordForm() {
+    if (!isShared()) return;
+    const passField = (name, label, auto, help) => `
+      <div class="field">
+        <label for="f-${name}">${label}</label>
+        <input id="f-${name}" name="${name}" type="password" autocomplete="${auto}" maxlength="72" autocapitalize="none" spellcheck="false">
+        ${help ? `<p class="field-help">${help}</p>` : ''}
+      </div>`;
+    openModal({
+      title: 'Cambiar mi contraseña',
+      submitLabel: 'Cambiar contraseña',
+      body: `
+        <div class="form-grid">
+          <p class="how-box">Tus datos no se tocan: solo cambia la contraseña con la que entrás. La nueva la elegís vos y nadie más la ve.</p>
+          ${passField('current', 'Contraseña actual', 'current-password')}
+          ${passField('next', 'Contraseña nueva', 'new-password', 'Mínimo 6 caracteres. Mejor si mezcla letras y números.')}
+          ${passField('repeat', 'Repetí la contraseña nueva', 'new-password')}
+          <label class="toggle toggle-sm">
+            <input type="checkbox" id="show-pass">
+            <span>Mostrar las contraseñas</span>
+          </label>
+        </div>`,
+      onOpen: (form) => {
+        $('#show-pass', form).addEventListener('change', (e) => {
+          ['current', 'next', 'repeat'].forEach((k) => { form.elements[k].type = e.target.checked ? 'text' : 'password'; });
+        });
+      },
+      onSubmit: async (form) => {
+        const el = form.elements;
+        $$('.field-error', form).forEach((x) => x.remove());
+        $$('.invalid', form).forEach((x) => x.classList.remove('invalid'));
+        const current = el.current.value;
+        const next = el.next.value;
+        if (!current) { showFieldError(el.current, 'Escribí tu contraseña actual.'); return false; }
+        if (next.length < 6) { showFieldError(el.next, 'La contraseña nueva tiene que tener al menos 6 caracteres.'); return false; }
+        if (next !== el.repeat.value) { showFieldError(el.repeat, 'Las dos contraseñas nuevas no coinciden. Revisalas.'); return false; }
+        if (next === current) { showFieldError(el.next, 'La contraseña nueva tiene que ser distinta de la actual.'); return false; }
+        const btn = $('#modal-submit');
+        btn.disabled = true;
+        btn.textContent = 'Cambiando…';
+        try {
+          await store.changePassword(current, next);
+          toast('¡Listo! Tu contraseña se cambió. La próxima vez entrá con la nueva.');
+          return true;
+        } catch (err) {
+          console.error(err);
+          const msg = {
+            CURRENT: ['current', 'La contraseña actual no es correcta.'],
+            SAME: ['next', 'La contraseña nueva tiene que ser distinta de la actual.'],
+            WEAK: ['next', 'Esa contraseña es muy débil. Probá con una más larga, que mezcle letras y números.'],
+            REAUTH: ['next', 'Supabase pide una confirmación extra. Avisale a administración (hay que desactivar «Secure password change»).'],
+          }[err.message] || ['current', 'No pudimos cambiar la contraseña. Revisá tu conexión y probá de nuevo.'];
+          showFieldError(el[msg[0]], msg[1]);
+          return false;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Cambiar contraseña';
+        }
+      },
     });
   }
 
@@ -1726,6 +1791,7 @@
       switch (act) {
         case 'edit-tl': editTL(); break;
         case 'account': accountMenu(); break;
+        case 'change-pass': passwordForm(); break;
         case 'logout': logout(); break;
         case 'period': changePeriod(id); break;
         case 'print': printSummary(); break;

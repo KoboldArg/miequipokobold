@@ -56,3 +56,14 @@ Configuración en Supabase:
 2. Authentication: sin registro libre y sin confirmación por mail.
 3. Crear usuarios en Authentication → Users y vincularlos con `supabase/usuarios.sql`.
 4. Para sumar un período: `insert into periods (id, label, sort_order) values ('P01-2027', 'P01 · 2027', 14);`
+
+## Contraseñas
+
+- **Cambiarla**: cada persona entra a *Mi cuenta → Cambiar mi contraseña* (administración: botón *Cambiar contraseña* arriba). Pide la actual y la nueva dos veces. No borra ningún dato y cierra la sesión en otros dispositivos.
+- **Si una TL se la olvida**: los usuarios de TL no tienen mail real, así que el mail de recuperación no llega. Administración le pone una contraseña temporal en Supabase → SQL Editor y ella la cambia después desde la app:
+
+  ```sql
+  update auth.users set encrypted_password = crypt('Temporal123', gen_salt('bf')) where email = 'usuario@tl.tharsa.com.ar';
+  ```
+- **Nunca eliminar el usuario** para cambiar la contraseña: se borran todos sus datos.
+- En Supabase → Authentication → (ajustes de Email), dejar **desactivado "Secure password change"**.
