@@ -244,25 +244,75 @@
     });
   }
 
-  async function copyAgents(list) {
+  /* Copia agentes a un período (por defecto, el que se está viendo). */
+  async function copyAgents(list, periodId = state.periodId) {
     for (const a of list.slice().sort(byName)) {
       const data = carryAgent(a);
-      const saved = await create('agents', data);
-      if (data.nextAction) await syncAgentAction(saved.id, '', data.nextAction, data.followUpDate);
+      const saved = await store.create(state.tl.id, periodId, 'agents', data);
+      if (data.nextAction) {
+        await store.create(state.tl.id, periodId, 'actions', { agentId: saved.id, topic: data.nextAction, nextAction: '', date: data.followUpDate || '', status: 'pendiente' });
+      }
     }
   }
 
-  /* La primera vez que se abre un período vacío, se traen solas las agentes del anterior. */
+  /* Si un período está vacío, le pasa las agentes del período anterior (una sola vez).
+   * Devuelve cuántas copió. */
+  async function carryToPeriod(periodId) {
+    const i = state.periods.findIndex((p) => p.id === periodId);
+    if (i < 1) return 0;
+    const key = `kobold-gc:v1:carried:${state.tl.id}:${periodId}`;
+    try { if (localStorage.getItem(key)) return 0; } catch (e) { /* sin acceso */ }
+    const target = await store.getPeriod(state.tl.id, periodId);
+    if (target.agents.length) {
+      try { localStorage.setItem(key, '1'); } catch (e) { /* sin acceso */ }
+      return 0;
+    }
+    const prev = await store.getPeriod(state.tl.id, state.periods[i - 1].id);
+    if (!prev.agents.length) return 0;
+    await copyAgents(prev.agents.map(normalizeAgent), periodId);
+    try { localStorage.setItem(key, '1'); } catch (e) { /* sin acceso */ }
+    return prev.agents.length;
+  }
+
+  /* Al entrar: el período en curso y el siguiente reciben las agentes del anterior
+   * si todavía están vacíos. Así no hace falta abrir cada período para que se pasen. */
+  async function carryOnLogin() {
+    const idx = state.periods.findIndex((p) => {
+      const st = calc.periodStatus(p);
+      return st && st.state === 'current';
+    });
+    const ids = [];
+    if (idx >= 0) {
+      ids.push(state.periods[idx].id);
+      if (state.periods[idx + 1]) ids.push(state.periods[idx + 1].id);
+    }
+    if (!ids.includes(state.periodId)) ids.push(state.periodId);
+    const done = [];
+    for (const id of ids) {
+      try {
+        const k = await carryToPeriod(id);
+        if (k) done.push({ id, k });
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    if (done.some((d) => d.id === state.periodId)) await loadPeriod();
+    if (done.length) {
+      const d = done[done.length - 1];
+      const prev = state.periods[state.periods.findIndex((p) => p.id === d.id) - 1];
+      toast(`Pasamos tus ${d.k} ${d.k === 1 ? 'agente' : 'agentes'} de ${prev.label} a ${periodLabel(d.id)}. Sus ventas y demos empiezan en cero.`);
+    }
+    return done.length > 0;
+  }
+
+  /* Al cambiar a un período vacío, se traen las agentes del anterior. */
   async function autoCarry() {
     if (state.data.agents.length || !(state.prevAgents || []).length) return false;
-    const key = `kobold-gc:v1:carried:${state.tl.id}:${state.periodId}`;
-    try { if (localStorage.getItem(key)) return false; } catch (e) { /* sin acceso */ }
-    const prev = prevPeriod();
     try {
-      await copyAgents(state.prevAgents);
-      try { localStorage.setItem(key, '1'); } catch (e) { /* sin acceso */ }
+      const k = await carryToPeriod(state.periodId);
+      if (!k) return false;
       await loadPeriod();
-      const k = state.data.agents.length;
+      const prev = prevPeriod();
       toast(`Trajimos tus ${k} ${k === 1 ? 'agente' : 'agentes'} de ${prev.label}. Sus ventas y demos empiezan en cero.`);
       return true;
     } catch (err) {
@@ -483,7 +533,7 @@
     renderHeader();
     try {
       await loadPeriod();
-      await autoCarry();
+      await carryOnLogin();
     } catch (err) {
       console.error(err);
       toast('No pudimos traer tus datos. Revisá tu conexión y volvé a cargar la página.', 'error');
